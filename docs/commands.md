@@ -464,6 +464,8 @@ deletion.
 
 Graphical applications do not invoke either terminal program. They communicate
 directly with the same HTTPS JSON API and implement equivalent session handling.
+The complete machine-readable contract is maintained in
+[`openapi.yaml`](openapi.yaml).
 
 | CLI operation | Method and endpoint | Access |
 | --- | --- | --- |
@@ -631,6 +633,16 @@ therefore an application, user-interface, and audit policy rather than DRM.
 The interactive consoles do not persist media content in this milestone.
 
 ## Development checks
+
+### OpenAPI lint
+
+Optionally validate and lint the OpenAPI 3.1 specification with Redocly CLI.
+This command requires Node.js and may download the validator without adding it
+to the Go module:
+
+```bash
+npx --yes @redocly/cli lint docs/openapi.yaml
+```
 
 ### Project checks
 

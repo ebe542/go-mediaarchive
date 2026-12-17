@@ -13,6 +13,8 @@ checkpoints.
 - Authorization-aware media discovery with bounded title-and-author search,
   media-type filtering, opaque keyset pagination, a validated typed client, and
   interactive end-user directory commands.
+- An OpenAPI 3.1.1 specification for the complete versioned REST API, including
+  authentication, authorization, uploads, content ranges, and shared schemas.
 
 ### Fixed
 

@@ -163,6 +163,21 @@ go run ./cmd/client \
 The additional CA extends the system trust store. Certificate verification
 cannot be disabled.
 
+## OpenAPI specification
+
+The complete versioned HTTP contract is available as
+[`docs/openapi.yaml`](docs/openapi.yaml). It uses OpenAPI 3.1.1 and documents
+authentication, roles, object-level media permissions, JSON schemas, multipart
+uploads, byte-range content responses, pagination, and safe error responses.
+
+Open the file with an OpenAPI-capable editor or render it with Swagger UI,
+Redoc, or a comparable OpenAPI 3.1 tool. An optional command-line lint requires
+Node.js and downloads the validator outside the Go module:
+
+```bash
+npx --yes @redocly/cli lint docs/openapi.yaml
+```
+
 ## Bootstrap the first administrator
 
 Create the first administrator directly in a local SQLite database before the
@@ -230,6 +245,8 @@ interactive-console, verification, and release commands are collected in the
 are described in [Releases](docs/releases.md). The audit threat model,
 data exclusions, query contract, and operational limits are documented in the
 [Security audit guide](docs/audit.md).
+The machine-readable REST contract is defined by the
+[OpenAPI specification](docs/openapi.yaml).
 Notable product changes are recorded in the [Changelog](CHANGELOG.md).
 
 ## License

@@ -1,0 +1,1492 @@
+openapi: 3.1.1
+info:
+  title: Go Media Archive API
+  version: 0.1.0
+  summary: Versioned API for a private multi-user media archive.
+  description: |
+    The API manages users, authentication sessions, licensed-media metadata,
+    managed content, per-user media grants, and immutable security audit events.
+
+    A global role controls administrative or media-creation operations. Access
+    to an existing medium is controlled separately by ownership or an explicit
+    object grant. The `admin` role does not implicitly grant access to media
+    owned by another user.
+
+    JSON request objects are strict: unknown fields, additional JSON values,
+    unsupported content types, and oversized documents are rejected. Unless an
+    operation states otherwise, timestamps are RFC 3339 values in UTC and
+    successful JSON responses use `Cache-Control: no-store`.
+  license:
+    name: MIT
+    identifier: MIT
+  contact:
+    name: Go Media Archive project
+    url: https://github.com/ebe542/go-mediaarchive
+externalDocs:
+  description: Project documentation
+  url: https://github.com/ebe542/go-mediaarchive/tree/main/docs
+servers:
+  - url: https://archive.example.test:8443/api/v1
+    description: Example TLS deployment
+  - url: http://127.0.0.1:8080/api/v1
+    description: Loopback-only development server
+tags:
+  - name: Health
+  - name: Authentication
+  - name: Passwords
+  - name: Users
+  - name: Audit
+  - name: Media
+  - name: Media content
+  - name: Media grants
+security:
+  - bearerAuth: []
+paths:
+  /health:
+    get:
+      tags: [Health]
+      operationId: getHealth
+      summary: Check server health
+      security: []
+      responses:
+        "200":
+          description: The HTTP service is operational.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+  /auth/sessions:
+    post:
+      tags: [Authentication]
+      operationId: createSession
+      summary: Create an authenticated session
+      description: |
+        Verifies a username and password and returns an opaque bearer token.
+        Failed attempts are rate limited by normalized username and source IP.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "201":
+          description: Session created. The token is returned only once.
+          headers:
+            Cache-Control:
+              $ref: "#/components/headers/NoStore"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Session"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: The username or password is invalid.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /auth/sessions/current:
+    delete:
+      tags: [Authentication]
+      operationId: revokeCurrentSession
+      summary: Revoke the current session
+      responses:
+        "204":
+          $ref: "#/components/responses/NoContent"
+        "401":
+          $ref: "#/components/responses/AuthenticationRequired"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /auth/password-enrollments:
+    post:
+      tags: [Passwords]
+      operationId: completePasswordEnrollment
+      summary: Set an initial password
+      description: |
+        Consumes a one-time enrollment token. Attempts are rate limited by
+        source IP. The password is never accepted in a URL or command argument.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasswordEnrollmentCompletion"
+      responses:
+        "204":
+          $ref: "#/components/responses/NoContent"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: The enrollment token is invalid, expired, or already used.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /users:
+    get:
+      tags: [Users]
+      operationId: listUsers
+      summary: List users
+      description: Requires the global `admin` role.
+      parameters:
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One user-directory page in descending creation order.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AuthenticationRequired"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      tags: [Users]
+      operationId: createUser
+      summary: Create a user identity
+      description: |
+        Requires the global `admin` role. The new identity has no password until
+        an administrator issues an enrollment token and the user completes it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserDetails"
+      responses:
+        "201":
+          description: User created.
+          headers:
+            Location:
+              description: Relative URL of the created user.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AuthenticationRequired"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /users/me:
+    get:
+      tags: [Users]
+      operationId: getCurrentUser
+      summary: Get the authenticated user
+      responses:
+        "200":
+          description: Current user identity.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "401":
+          $ref: "#/components/responses/AuthenticationRequired"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /users/me/password:
+    put:
+      tags: [Passwords]
+      operationId: changeCurrentUserPassword
+      summary: Change the authenticated user's password
+      description: A successful change revokes all sessions owned by the user.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PasswordChange"
+      responses:
+        "204":
+          $ref: "#/components/responses/NoContent"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: Authentication is missing or the current password is invalid.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /users/{id}:
+    parameters:
+      - $ref: "#/components/parameters/UserID"
+    get:
+      tags: [Users]
+      operationId: getUser
+      summary: Get a user identity
+      description: Requires the global `admin` role.
+      responses:
+        "200":
+          description: User identity.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "401":
+          $ref: "#/components/responses/AuthenticationRequired"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    put:
+      tags: [Users]
+      operationId: replaceUser
+      summary: Replace mutable user details
+      description: Requires the global `admin` role.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserDetails"
+      responses:
+        "200":
+          description: Updated user identity.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AuthenticationRequired"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    delete:
+      tags: [Users]
+      operationId: deleteUser
+      summary: Permanently delete a user
+      description: |
+        Requires the global `admin` role. Self-deletion, deletion of the last
+        active administrator, and deletion of a media owner are rejected.
+      responses:
+        "204":
+          $ref: "#/components/responses/NoContent"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AuthenticationRequired"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /users/{id}/active:
+    parameters:
+      - $ref: "#/components/parameters/UserID"
+    put:
+      tags: [Users]
+      operationId: setUserActive
+      summary: Activate or deactivate a user
+      description: Requires the global `admin` role.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UserActivation"
+      responses:
+        "200":
+          description: Updated user identity.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AuthenticationRequired"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /users/{id}/password-enrollment:
+    parameters:
+      - $ref: "#/components/parameters/UserID"
+    post:
+      tags: [Passwords]
+      operationId: issuePasswordEnrollment
+      summary: Issue an initial-password enrollment token
+      description: Requires the global `admin` role. The token is returned once.
+      responses:
+        "201":
+          description: Enrollment issued.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PasswordEnrollment"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AuthenticationRequired"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /audit-events:
+    get:
+      tags: [Audit]
+      operationId: listAuditEvents
+      summary: List immutable security audit events
+      description: |
+        Requires the global `admin` role. Listing is itself recorded as an
+        `audit.events_listed` event. Filters are exact except for time bounds.
+      parameters:
+        - name: from
+          in: query
+          description: Inclusive UTC lower bound.
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          description: Exclusive UTC upper bound. Must be later than `from`.
+          schema:
+            type: string
+            format: date-time
+        - name: actorId
+          in: query
+          schema:
+            $ref: "#/components/schemas/UUID"
+        - name: type
+          in: query
+          schema:
+            $ref: "#/components/schemas/AuditEventType"
+        - name: outcome
+          in: query
+          schema:
+            $ref: "#/components/schemas/AuditOutcome"
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: One audit page in descending occurrence order.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuditEventPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AuthenticationRequired"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /media:
+    get:
+      tags: [Media]
+      operationId: listDiscoverableMedia
+      summary: List discoverable media
+      description: |
+        Returns only media owned by the authenticated user or media for which
+        that user has an explicit `discover` grant. Global roles do not bypass
+        this object-level filter. Search covers title and author names.
+      parameters:
+        - name: query
+          in: query
+          description: Case-insensitive title-or-author substring.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 200
+        - name: type
+          in: query
+          schema:
+            $ref: "#/components/schemas/MediaType"
+        - $ref: "#/components/parameters/PageLimit"
+        - $ref: "#/components/parameters/MediaCursor"
+      responses:
+        "200":
+          description: One discoverable-media page in descending creation order.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MediaPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AuthenticationRequired"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      tags: [Media]
+      operationId: createMediaMetadata
+      summary: Create a media metadata identity
+      description: |
+        Requires the global `editor` or `admin` role. This compatibility
+        operation creates metadata only; use `/media/uploads` to store managed
+        content and derive its size and checksum from received bytes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MediaMetadataInput"
+      responses:
+        "201":
+          description: Media identity created.
+          headers:
+            Location:
+              description: Relative URL of the created medium.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Media"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AuthenticationRequired"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /media/uploads:
+    post:
+      tags: [Media content]
+      operationId: uploadMedia
+      summary: Upload managed media
+      description: |
+        Requires the global `editor` or `admin` role. The `metadata` part must
+        be first and use `application/json`; the `file` part must be final and
+        provide a path-free filename and a parameter-free media type. The
+        server derives original filename, byte size, and SHA-256 checksum.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [metadata, file]
+              properties:
+                metadata:
+                  $ref: "#/components/schemas/MediaUploadMetadata"
+                file:
+                  type: string
+                  format: binary
+            encoding:
+              metadata:
+                contentType: application/json
+      responses:
+        "201":
+          description: Managed media uploaded.
+          headers:
+            Location:
+              description: Relative URL of the created medium.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Media"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AuthenticationRequired"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          description: The upload exceeds the configured maximum size.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /media/{id}:
+    parameters:
+      - $ref: "#/components/parameters/MediaID"
+    get:
+      tags: [Media]
+      operationId: getMedia
+      summary: Get media metadata
+      description: Requires ownership or an explicit `discover` permission.
+      responses:
+        "200":
+          description: Media metadata.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Media"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AuthenticationRequired"
+        "404":
+          $ref: "#/components/responses/MaskedMediaNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    put:
+      tags: [Media]
+      operationId: replaceMediaMetadata
+      summary: Replace mutable media metadata
+      description: Requires ownership or an explicit `update` permission.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MediaMetadataInput"
+      responses:
+        "200":
+          description: Updated media metadata.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Media"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AuthenticationRequired"
+        "404":
+          $ref: "#/components/responses/MaskedMediaNotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    delete:
+      tags: [Media]
+      operationId: deleteMedia
+      summary: Permanently delete media
+      description: |
+        Requires ownership or an explicit `delete` permission. Managed content,
+        content location, grants, authors, and metadata are removed together.
+      responses:
+        "204":
+          $ref: "#/components/responses/NoContent"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AuthenticationRequired"
+        "404":
+          $ref: "#/components/responses/MaskedMediaNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /media/{id}/content:
+    parameters:
+      - $ref: "#/components/parameters/MediaID"
+      - $ref: "#/components/parameters/Range"
+    get:
+      tags: [Media content]
+      operationId: streamMediaContent
+      summary: Stream all or one byte range of managed content
+      description: |
+        Requires ownership or an explicit `read` permission. A request without
+        `Range` returns the complete representation. Exactly one satisfiable
+        byte range is supported. Unknown media, denied media, absent content
+        locations, and missing managed files share the same masked `404`.
+      responses:
+        "200":
+          $ref: "#/components/responses/CompleteContent"
+        "206":
+          $ref: "#/components/responses/PartialContent"
+        "401":
+          $ref: "#/components/responses/AuthenticationRequired"
+        "404":
+          $ref: "#/components/responses/MaskedMediaNotFound"
+        "416":
+          $ref: "#/components/responses/InvalidRange"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    head:
+      tags: [Media content]
+      operationId: inspectMediaContent
+      summary: Inspect managed-content headers
+      description: |
+        Applies the same authorization, range selection, audit policy, status,
+        and headers as `GET`, but never returns content bytes.
+      responses:
+        "200":
+          $ref: "#/components/responses/CompleteContentHeaders"
+        "206":
+          $ref: "#/components/responses/PartialContentHeaders"
+        "401":
+          $ref: "#/components/responses/AuthenticationRequired"
+        "404":
+          $ref: "#/components/responses/MaskedMediaNotFound"
+        "416":
+          $ref: "#/components/responses/InvalidRange"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /media/{id}/grants:
+    parameters:
+      - $ref: "#/components/parameters/MediaID"
+    get:
+      tags: [Media grants]
+      operationId: listMediaGrants
+      summary: List grants for one medium
+      description: Requires ownership or an explicit `share` permission.
+      responses:
+        "200":
+          description: The media grants. The array is present even when empty.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MediaGrantPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AuthenticationRequired"
+        "404":
+          $ref: "#/components/responses/MaskedMediaNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /media/{id}/grants/{userId}:
+    parameters:
+      - $ref: "#/components/parameters/MediaID"
+      - $ref: "#/components/parameters/GrantUserID"
+    get:
+      tags: [Media grants]
+      operationId: getMediaGrant
+      summary: Get one user's grant for a medium
+      description: Requires ownership or an explicit `share` permission.
+      responses:
+        "200":
+          description: Media grant.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MediaGrant"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AuthenticationRequired"
+        "404":
+          $ref: "#/components/responses/MaskedMediaNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    put:
+      tags: [Media grants]
+      operationId: replaceMediaGrant
+      summary: Replace one user's grant for a medium
+      description: |
+        Requires ownership or an explicit `share` permission. The owner cannot
+        receive a redundant grant, and inactive users cannot receive grants.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MediaGrantInput"
+      responses:
+        "200":
+          description: Replaced media grant.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MediaGrant"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AuthenticationRequired"
+        "404":
+          $ref: "#/components/responses/MaskedMediaNotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    delete:
+      tags: [Media grants]
+      operationId: revokeMediaGrant
+      summary: Revoke one user's grant for a medium
+      description: Requires ownership or an explicit `share` permission.
+      responses:
+        "204":
+          $ref: "#/components/responses/NoContent"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/AuthenticationRequired"
+        "404":
+          $ref: "#/components/responses/MaskedMediaNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+      description: Opaque access token returned by `POST /auth/sessions`.
+  parameters:
+    UserID:
+      name: id
+      in: path
+      required: true
+      description: Canonical lowercase user UUID.
+      schema:
+        $ref: "#/components/schemas/UUID"
+    GrantUserID:
+      name: userId
+      in: path
+      required: true
+      description: Canonical lowercase UUID of the grant recipient.
+      schema:
+        $ref: "#/components/schemas/UUID"
+    MediaID:
+      name: id
+      in: path
+      required: true
+      description: Canonical lowercase media UUID.
+      schema:
+        $ref: "#/components/schemas/UUID"
+    PageLimit:
+      name: limit
+      in: query
+      description: Number of entries to return. Defaults to 50.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 50
+    Cursor:
+      name: cursor
+      in: query
+      description: |
+        Opaque URL-safe continuation value returned by the preceding page.
+        It must be reused unchanged with the same filters and page limit.
+      schema:
+        type: string
+        minLength: 1
+        pattern: "^[A-Za-z0-9_-]+$"
+    MediaCursor:
+      name: cursor
+      in: query
+      description: |
+        Opaque URL-safe media continuation value returned by the preceding
+        page. It is bound to the normalized filters and page limit.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 1024
+        pattern: "^[A-Za-z0-9_-]+$"
+    Range:
+      name: Range
+      in: header
+      required: false
+      description: A single RFC 9110 byte range. Multiple ranges are rejected.
+      schema:
+        type: string
+        examples:
+          - bytes=0-65535
+          - bytes=65536-
+          - bytes=-65536
+  headers:
+    NoStore:
+      description: Prevents storage of sensitive API responses.
+      schema:
+        type: string
+        const: no-store
+    AcceptRanges:
+      description: The resource supports byte-range requests.
+      schema:
+        type: string
+        const: bytes
+    ContentDisposition:
+      description: Inline disposition with the original descriptive filename.
+      schema:
+        type: string
+        examples:
+          - inline; filename="security-engineering.pdf"
+    ContentLength:
+      description: Number of bytes in this response representation.
+      schema:
+        type: integer
+        format: int64
+        minimum: 0
+    ContentRange:
+      description: Selected inclusive range and total content size.
+      schema:
+        type: string
+        pattern: "^bytes [0-9]+-[0-9]+/[0-9]+$"
+    ETag:
+      description: Strong ETag containing the lowercase SHA-256 checksum.
+      schema:
+        type: string
+        pattern: '^"[0-9a-f]{64}"$'
+    LastModified:
+      description: Managed-content modification time in HTTP-date format.
+      schema:
+        type: string
+    NoSniff:
+      description: Disables MIME sniffing.
+      schema:
+        type: string
+        const: nosniff
+  responses:
+    NoContent:
+      description: Operation completed without a response document.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+    BadRequest:
+      description: The request violates the API contract.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    AuthenticationRequired:
+      description: A valid active bearer session is required.
+      headers:
+        WWW-Authenticate:
+          description: Bearer authentication challenge.
+          schema:
+            type: string
+            const: Bearer
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Forbidden:
+      description: The authenticated user lacks the required global role.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    NotFound:
+      description: The requested resource does not exist.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    MaskedMediaNotFound:
+      description: |
+        The resource is unknown or unavailable to the caller. The shared
+        response prevents object enumeration and does not reveal which case
+        applies.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Conflict:
+      description: The requested state conflicts with an existing resource or invariant.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    TooManyRequests:
+      description: The applicable authentication or enrollment attempt limit was reached.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    InternalError:
+      description: An operational failure occurred without exposing internal details.
+      headers:
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    InvalidRange:
+      description: The range is malformed, multiple, or unsatisfiable.
+      headers:
+        Content-Range:
+          description: Unsatisfied-range form containing the total size.
+          schema:
+            type: string
+            pattern: "^bytes \\*/[0-9]+$"
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    CompleteContent:
+      description: Complete managed-content representation.
+      headers:
+        Accept-Ranges:
+          $ref: "#/components/headers/AcceptRanges"
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+        Content-Disposition:
+          $ref: "#/components/headers/ContentDisposition"
+        Content-Length:
+          $ref: "#/components/headers/ContentLength"
+        ETag:
+          $ref: "#/components/headers/ETag"
+        Last-Modified:
+          $ref: "#/components/headers/LastModified"
+        X-Content-Type-Options:
+          $ref: "#/components/headers/NoSniff"
+      content:
+        "*/*":
+          schema:
+            type: string
+            format: binary
+    PartialContent:
+      description: Selected managed-content byte range.
+      headers:
+        Accept-Ranges:
+          $ref: "#/components/headers/AcceptRanges"
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+        Content-Disposition:
+          $ref: "#/components/headers/ContentDisposition"
+        Content-Length:
+          $ref: "#/components/headers/ContentLength"
+        Content-Range:
+          $ref: "#/components/headers/ContentRange"
+        ETag:
+          $ref: "#/components/headers/ETag"
+        Last-Modified:
+          $ref: "#/components/headers/LastModified"
+        X-Content-Type-Options:
+          $ref: "#/components/headers/NoSniff"
+      content:
+        "*/*":
+          schema:
+            type: string
+            format: binary
+    CompleteContentHeaders:
+      description: Complete representation headers without content bytes.
+      headers:
+        Accept-Ranges:
+          $ref: "#/components/headers/AcceptRanges"
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+        Content-Disposition:
+          $ref: "#/components/headers/ContentDisposition"
+        Content-Length:
+          $ref: "#/components/headers/ContentLength"
+        ETag:
+          $ref: "#/components/headers/ETag"
+        Last-Modified:
+          $ref: "#/components/headers/LastModified"
+        X-Content-Type-Options:
+          $ref: "#/components/headers/NoSniff"
+    PartialContentHeaders:
+      description: Partial representation headers without content bytes.
+      headers:
+        Accept-Ranges:
+          $ref: "#/components/headers/AcceptRanges"
+        Cache-Control:
+          $ref: "#/components/headers/NoStore"
+        Content-Disposition:
+          $ref: "#/components/headers/ContentDisposition"
+        Content-Length:
+          $ref: "#/components/headers/ContentLength"
+        Content-Range:
+          $ref: "#/components/headers/ContentRange"
+        ETag:
+          $ref: "#/components/headers/ETag"
+        Last-Modified:
+          $ref: "#/components/headers/LastModified"
+        X-Content-Type-Options:
+          $ref: "#/components/headers/NoSniff"
+  schemas:
+    UUID:
+      type: string
+      format: uuid
+      pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+      examples:
+        - 123e4567-e89b-12d3-a456-426614174000
+    Timestamp:
+      type: string
+      format: date-time
+      examples:
+        - 2026-10-27T08:00:00Z
+    SHA256:
+      type: string
+      pattern: "^[0-9a-f]{64}$"
+      examples:
+        - 5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a
+    Role:
+      type: string
+      enum: [viewer, editor, admin]
+      description: |
+        Global role. It does not grant implicit access to media owned by
+        another user.
+    MediaType:
+      type: string
+      enum: [book, document, video]
+    MediaPermission:
+      type: string
+      enum: [discover, read, download, update, delete, share]
+    HealthStatus:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          const: ok
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [username, password]
+      properties:
+        username:
+          $ref: "#/components/schemas/Username"
+        password:
+          $ref: "#/components/schemas/Password"
+    Session:
+      type: object
+      additionalProperties: false
+      required: [accessToken, tokenType, expiresAt]
+      properties:
+        accessToken:
+          type: string
+          minLength: 1
+          description: Opaque secret returned only at session creation.
+        tokenType:
+          type: string
+          const: Bearer
+        expiresAt:
+          $ref: "#/components/schemas/Timestamp"
+    Password:
+      type: string
+      minLength: 15
+      maxLength: 1024
+      writeOnly: true
+      description: Secret Unicode password. Never returned by the API.
+    PasswordEnrollment:
+      type: object
+      additionalProperties: false
+      required: [token, expiresAt]
+      properties:
+        token:
+          type: string
+          minLength: 1
+          description: One-time secret returned only when issued.
+        expiresAt:
+          $ref: "#/components/schemas/Timestamp"
+    PasswordEnrollmentCompletion:
+      type: object
+      additionalProperties: false
+      required: [token, password]
+      properties:
+        token:
+          type: string
+          minLength: 1
+          writeOnly: true
+        password:
+          $ref: "#/components/schemas/Password"
+    PasswordChange:
+      type: object
+      additionalProperties: false
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword:
+          $ref: "#/components/schemas/Password"
+        newPassword:
+          $ref: "#/components/schemas/Password"
+    Username:
+      type: string
+      minLength: 3
+      maxLength: 32
+      pattern: "^[a-z0-9][a-z0-9_-]{2,31}$"
+      description: Normalized lowercase username.
+    UserDetails:
+      type: object
+      additionalProperties: false
+      required: [username, displayName, role]
+      properties:
+        username:
+          $ref: "#/components/schemas/Username"
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        role:
+          $ref: "#/components/schemas/Role"
+    UserActivation:
+      type: object
+      additionalProperties: false
+      required: [active]
+      properties:
+        active:
+          type: boolean
+    User:
+      type: object
+      additionalProperties: false
+      required: [id, username, displayName, role, active, createdAt, updatedAt]
+      properties:
+        id:
+          $ref: "#/components/schemas/UUID"
+        username:
+          $ref: "#/components/schemas/Username"
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        role:
+          $ref: "#/components/schemas/Role"
+        active:
+          type: boolean
+        createdAt:
+          $ref: "#/components/schemas/Timestamp"
+        updatedAt:
+          $ref: "#/components/schemas/Timestamp"
+    UserPage:
+      type: object
+      additionalProperties: false
+      required: [users]
+      properties:
+        users:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/User"
+        nextCursor:
+          type: string
+          pattern: "^[A-Za-z0-9_-]+$"
+    MediaUploadMetadata:
+      type: object
+      additionalProperties: false
+      required: [title, authors, type]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        authors:
+          $ref: "#/components/schemas/Authors"
+        type:
+          $ref: "#/components/schemas/MediaType"
+    Authors:
+      type: array
+      maxItems: 20
+      items:
+        type: string
+        minLength: 1
+        maxLength: 100
+      uniqueItems: true
+    MediaMetadataInput:
+      type: object
+      additionalProperties: false
+      required:
+        - title
+        - authors
+        - originalFilename
+        - type
+        - mimeType
+        - size
+        - sha256
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        authors:
+          $ref: "#/components/schemas/Authors"
+        originalFilename:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: Descriptive filename only; path syntax is rejected.
+        type:
+          $ref: "#/components/schemas/MediaType"
+        mimeType:
+          type: string
+          minLength: 1
+          maxLength: 127
+          description: Parameter-free MIME type.
+        size:
+          type: integer
+          format: int64
+          minimum: 1
+        sha256:
+          $ref: "#/components/schemas/SHA256"
+    Media:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - title
+        - authors
+        - originalFilename
+        - type
+        - mimeType
+        - size
+        - sha256
+        - ownerId
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          $ref: "#/components/schemas/UUID"
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        authors:
+          $ref: "#/components/schemas/Authors"
+        originalFilename:
+          type: string
+          minLength: 1
+          maxLength: 255
+        type:
+          $ref: "#/components/schemas/MediaType"
+        mimeType:
+          type: string
+          minLength: 1
+          maxLength: 127
+        size:
+          type: integer
+          format: int64
+          minimum: 1
+        sha256:
+          $ref: "#/components/schemas/SHA256"
+        ownerId:
+          $ref: "#/components/schemas/UUID"
+        createdAt:
+          $ref: "#/components/schemas/Timestamp"
+        updatedAt:
+          $ref: "#/components/schemas/Timestamp"
+    MediaPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/Media"
+        nextCursor:
+          type: string
+          maxLength: 1024
+          pattern: "^[A-Za-z0-9_-]+$"
+    MediaGrantInput:
+      type: object
+      additionalProperties: false
+      required: [permissions]
+      properties:
+        permissions:
+          type: array
+          minItems: 1
+          maxItems: 6
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/MediaPermission"
+    MediaGrant:
+      type: object
+      additionalProperties: false
+      required: [mediaId, userId, permissions]
+      properties:
+        mediaId:
+          $ref: "#/components/schemas/UUID"
+        userId:
+          $ref: "#/components/schemas/UUID"
+        permissions:
+          type: array
+          minItems: 1
+          maxItems: 6
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/MediaPermission"
+    MediaGrantPage:
+      type: object
+      additionalProperties: false
+      required: [grants]
+      properties:
+        grants:
+          type: array
+          items:
+            $ref: "#/components/schemas/MediaGrant"
+    AuditEventType:
+      type: string
+      enum:
+        - session.created
+        - session.create_denied
+        - session.revoked
+        - user.created
+        - user.updated
+        - user.activated
+        - user.deactivated
+        - user.deleted
+        - password.enrollment_issued
+        - password.enrollment_completed
+        - password.changed
+        - media.uploaded
+        - media.deleted
+        - media.grant_replaced
+        - media.grant_revoked
+        - media.content_read
+        - audit.events_listed
+    AuditOutcome:
+      type: string
+      enum: [success, denied, failure]
+    AuditTargetType:
+      type: string
+      enum: [session, user, media, grant, audit]
+    AuditReason:
+      type: string
+      enum:
+        - invalid_credentials
+        - inactive_user
+        - missing_authentication
+        - insufficient_role
+        - unknown_target
+        - missing_permission
+        - missing_content_location
+        - missing_managed_file
+        - invalid_range
+        - invalid_input
+        - invalid_enrollment
+        - resource_conflict
+        - self_lockout
+        - self_deletion
+        - last_administrator
+        - user_owns_media
+        - rate_limited
+        - operation_failure
+    AuditEvent:
+      type: object
+      additionalProperties: false
+      required: [id, occurredAt, type, outcome, targetType]
+      properties:
+        id:
+          $ref: "#/components/schemas/UUID"
+        occurredAt:
+          $ref: "#/components/schemas/Timestamp"
+        type:
+          $ref: "#/components/schemas/AuditEventType"
+        outcome:
+          $ref: "#/components/schemas/AuditOutcome"
+        actorId:
+          $ref: "#/components/schemas/UUID"
+        actorUsername:
+          type: string
+          maxLength: 200
+        actorRole:
+          type: string
+          maxLength: 200
+        targetType:
+          $ref: "#/components/schemas/AuditTargetType"
+        targetId:
+          type: string
+          maxLength: 200
+        targetName:
+          type: string
+          maxLength: 200
+        reason:
+          $ref: "#/components/schemas/AuditReason"
+        rangeStart:
+          type: integer
+          format: int64
+          minimum: 0
+        rangeEnd:
+          type: integer
+          format: int64
+          minimum: 0
+        rangeTotal:
+          type: integer
+          format: int64
+          minimum: 1
+      dependentRequired:
+        rangeStart: [rangeEnd, rangeTotal]
+        rangeEnd: [rangeStart, rangeTotal]
+        rangeTotal: [rangeStart, rangeEnd]
+    AuditEventPage:
+      type: object
+      additionalProperties: false
+      required: [events]
+      properties:
+        events:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/AuditEvent"
+        nextCursor:
+          type: string
+          maxLength: 2048
+          pattern: "^[A-Za-z0-9_-]+$"
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              examples:
+                - invalid_request
+                - authentication_required
+                - forbidden
+                - not_found
+                - conflict
+                - internal_error
+            message:
+              type: string
+              minLength: 1
